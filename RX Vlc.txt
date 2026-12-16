@@ -1,0 +1,217 @@
+/*
+  PROJECT : Smart and Secure Vehicle-to-Vehicle Communication Using VLC
+  MODULE  : VLC RECEIVER (RX)
+  BOARD   : Arduino UNO
+
+  Main functions
+  --------------
+  1. Reads the optical signal from the solar panel connected to A0.
+  2. Measures an ambient-light reference level.
+  3. Detects an increase in light level as the start of a VLC frame.
+  4. Reads eight data bits from the received optical signal.
+  5. Accepts only the five command characters used by the project.
+  6. Displays the received command on the receiver LCD.
+  7. Prints the received character on the serial monitor.
+
+  Command characters
+  ------------------
+  S : SAFE
+  W : WARNING
+  E : EMERGENCY
+  L : LEFT
+  R : RIGHT
+
+
+*/
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+
+// ---------------------------------------------------------------------
+// 1. LCD CONFIGURATION
+// ---------------------------------------------------------------------
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+
+// ---------------------------------------------------------------------
+// 2. INPUT PIN
+// ---------------------------------------------------------------------
+
+#define SOLAR_PIN A0
+
+
+// ---------------------------------------------------------------------
+// 3. VLC SETTINGS
+// ---------------------------------------------------------------------
+
+#define BIT_DELAY 8
+#define START_DIFF 40
+
+
+// ---------------------------------------------------------------------
+// 4. GLOBAL VARIABLES
+// ---------------------------------------------------------------------
+
+int lastVal = 0;
+
+
+// ---------------------------------------------------------------------
+// 5. FUNCTION DECLARATIONS
+// ---------------------------------------------------------------------
+
+char receiveVLC();
+void showMessage(char command);
+void displayReceivedMessage(char command);
+
+
+// ---------------------------------------------------------------------
+// 6. SETUP
+// ---------------------------------------------------------------------
+
+void setup() {
+
+  // Solar panel output is read as an analogue voltage.
+  pinMode(SOLAR_PIN, INPUT);
+
+  // Initialise LCD and serial monitor.
+  lcd.init();
+  lcd.backlight();
+
+  Serial.begin(9600);
+
+  // Display the receiver startup message.
+  lcd.setCursor(0, 0);
+  lcd.print("VLC RX READY");
+}
+
+
+// ---------------------------------------------------------------------
+// 7. MAIN PROGRAM LOOP
+// ---------------------------------------------------------------------
+
+void loop() {
+
+  // Wait for and decode one VLC character.
+  char receivedChar = receiveVLC();
+
+  // A zero value means that no valid command was decoded.
+  if (receivedChar != 0) {
+
+    displayReceivedMessage(receivedChar);
+
+    // Print the received command for testing.
+    Serial.print("Received: ");
+    Serial.println(receivedChar);
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// 8. VLC SIGNAL RECEIVING
+// ---------------------------------------------------------------------
+
+char receiveVLC() {
+
+  // ---------------------------------------------------------------
+  // WAIT FOR START BIT
+  // ---------------------------------------------------------------
+
+  while (true) {
+
+    int val = analogRead(SOLAR_PIN);
+
+    // A sufficiently large increase indicates the optical start pulse.
+    if ((val - lastVal) >= START_DIFF) {
+      break;
+    }
+
+    lastVal = val;
+  }
+
+  // Allow the start pulse to pass and align with the data section.
+  delay(BIT_DELAY);
+
+
+  // ---------------------------------------------------------------
+  // READ EIGHT DATA BITS
+  // ---------------------------------------------------------------
+
+  char data = 0;
+
+  for (int i = 0; i < 8; i++) {
+
+    delay(BIT_DELAY);
+
+    int currentVal = analogRead(SOLAR_PIN);
+
+    // A positive change in the analogue reading is treated as a HIGH bit.
+    if ((currentVal - lastVal) > 0) {
+      data |= (1 << i);
+    }
+
+    lastVal = currentVal;
+  }
+
+
+  // ---------------------------------------------------------------
+  // CHECK RECEIVED COMMAND
+  // ---------------------------------------------------------------
+
+  if (data == 'S' ||
+      data == 'W' ||
+      data == 'E' ||
+      data == 'L' ||
+      data == 'R') {
+
+    return data;
+  }
+
+  // Return zero when the decoded character is not a recognised command.
+  return 0;
+}
+
+
+// ---------------------------------------------------------------------
+// 9. RECEIVER LCD MESSAGE SELECTION
+// ---------------------------------------------------------------------
+
+void showMessage(char command) {
+
+  if (command == 'L') {
+    lcd.print("LEFT TURN");
+  }
+
+  else if (command == 'R') {
+    lcd.print("RIGHT TURN");
+  }
+
+  else if (command == 'W') {
+    lcd.print("WARNING");
+  }
+
+  else if (command == 'E') {
+    lcd.print("EMERGENCY");
+  }
+
+  else if (command == 'S') {
+    lcd.print("SAFE");
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// 10. DISPLAY THE RECEIVED COMMAND
+// ---------------------------------------------------------------------
+
+void displayReceivedMessage(char command) {
+
+  lcd.clear();
+
+  lcd.setCursor(0, 0);
+  lcd.print("RX MESSAGE:");
+
+  lcd.setCursor(0, 1);
+  showMessage(command);
+}

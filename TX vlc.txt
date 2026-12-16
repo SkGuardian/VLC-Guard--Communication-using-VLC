@@ -1,0 +1,401 @@
+/*
+  PROJECT : Smart and Secure Vehicle-to-Vehicle Communication Using VLC
+  MODULE  : VLC TRANSMITTER (TX)
+  BOARD   : Arduino UNO
+
+  Main functions
+  --------------
+  1. Reads the distance from the HC-SR04 ultrasonic sensor.
+  2. Selects SAFE, WARNING or EMERGENCY according to the measured distance.
+  3. Accepts optional AI commands through the USB serial connection.
+  4. Reads LEFT, RIGHT and EMERGENCY push buttons.
+  5. Controls the two motor channels through the L298N motor driver.
+  6. Sends the selected character through the laser output.
+  7. Displays distance, motor speed and current state on the TX LCD.
+
+  Command characters
+  ------------------
+  S : SAFE
+  W : WARNING
+  E : EMERGENCY
+  L : LEFT
+  R : RIGHT
+
+*/
+
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+
+// ---------------------------------------------------------------------
+// 1. LCD CONFIGURATION
+// ---------------------------------------------------------------------
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+
+// ---------------------------------------------------------------------
+// 2. PIN CONFIGURATION
+// ---------------------------------------------------------------------
+
+#define LASER_PIN 2
+
+#define ENA 3
+#define ENB 9
+
+#define IN1 8
+#define IN2 10
+#define IN3 7
+#define IN4 13
+
+#define TRIG 11
+#define ECHO 12
+
+#define BTN_LEFT 4
+#define BTN_RIGHT 5
+#define BTN_EMERGENCY 6
+
+
+// ---------------------------------------------------------------------
+// 3. VLC TIMING
+// ---------------------------------------------------------------------
+
+#define BIT_DELAY 12
+
+
+// ---------------------------------------------------------------------
+// 4. GLOBAL VARIABLES
+// ---------------------------------------------------------------------
+
+long duration = 0;
+int distance = 100;
+int motorSpeed = 0;
+
+char txMsg = 'S';
+char aiCommand = 0;
+
+
+// ---------------------------------------------------------------------
+// 5. FUNCTION DECLARATIONS
+// ---------------------------------------------------------------------
+
+int readUltrasonic();
+void readAICommand();
+void applyDistanceLogic();
+void applyAIOverride();
+void applyButtonInputs();
+void controlMotors();
+void sendVLC(char data);
+void updateLCD(int dist, int speedVal, char state);
+void printDebugInformation();
+
+
+// ---------------------------------------------------------------------
+// 6. SETUP
+// ---------------------------------------------------------------------
+
+void setup() {
+
+  // Laser output.
+  pinMode(LASER_PIN, OUTPUT);
+  digitalWrite(LASER_PIN, LOW);
+
+  // Motor driver direction pins.
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+
+  // Motor driver enable pins.
+  pinMode(ENA, OUTPUT);
+  pinMode(ENB, OUTPUT);
+
+  // Ultrasonic sensor pins.
+  pinMode(TRIG, OUTPUT);
+  pinMode(ECHO, INPUT);
+
+  // Buttons use the Arduino internal pull-up resistors.
+  pinMode(BTN_LEFT, INPUT_PULLUP);
+  pinMode(BTN_RIGHT, INPUT_PULLUP);
+  pinMode(BTN_EMERGENCY, INPUT_PULLUP);
+
+  // USB serial connection for optional AI commands and debugging.
+  Serial.begin(9600);
+
+  // LCD startup message.
+  lcd.init();
+  lcd.backlight();
+
+  lcd.setCursor(0, 0);
+  lcd.print("TX VEHICLE");
+
+  lcd.setCursor(0, 1);
+  lcd.print("VLC READY");
+
+  delay(1500);
+  lcd.clear();
+
+  // Set both motor channels to the forward direction.
+  digitalWrite(IN1, HIGH);
+  digitalWrite(IN2, LOW);
+
+  digitalWrite(IN3, HIGH);
+  digitalWrite(IN4, LOW);
+}
+
+
+// ---------------------------------------------------------------------
+// 7. MAIN PROGRAM LOOP
+// ---------------------------------------------------------------------
+
+void loop() {
+
+  // Read a command sent by the AI webcam program, if available.
+  readAICommand();
+
+  // Measure the distance in front of the transmitter vehicle.
+  distance = readUltrasonic();
+
+  // Select the normal state using the ultrasonic reading.
+  applyDistanceLogic();
+
+  // Apply the AI command after the normal sensor decision.
+  applyAIOverride();
+
+  // Read manual controls. The emergency button is checked last.
+  applyButtonInputs();
+
+  // Apply the selected motor speed.
+  controlMotors();
+
+  // Send the selected character through the laser.
+  sendVLC(txMsg);
+
+  // Refresh the transmitter LCD.
+  updateLCD(distance, motorSpeed, txMsg);
+
+  // Print information for serial-monitor checking.
+  printDebugInformation();
+
+  delay(120);
+}
+
+
+// ---------------------------------------------------------------------
+// 8. AI SERIAL COMMAND INPUT
+// ---------------------------------------------------------------------
+
+void readAICommand() {
+
+  if (Serial.available()) {
+
+    char incoming = Serial.read();
+
+    // Accept only the commands used by the project.
+    if (incoming == 'S' ||
+        incoming == 'W' ||
+        incoming == 'E' ||
+        incoming == 'L' ||
+        incoming == 'R') {
+
+      aiCommand = incoming;
+    }
+
+    // Clear any remaining bytes, as in the original program.
+    while (Serial.available()) {
+      Serial.read();
+    }
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// 9. ULTRASONIC DISTANCE MEASUREMENT
+// ---------------------------------------------------------------------
+
+int readUltrasonic() {
+
+  // Make sure the trigger pin starts LOW.
+  digitalWrite(TRIG, LOW);
+  delayMicroseconds(2);
+
+  // Send the 10 microsecond trigger pulse.
+  digitalWrite(TRIG, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(TRIG, LOW);
+
+  // Measure the echo pulse. The timeout prevents an unlimited wait.
+  duration = pulseIn(ECHO, HIGH, 25000);
+
+  // Retain the original no-echo behaviour.
+  if (duration == 0) {
+    return 100;
+  }
+
+  // Convert the echo time into approximate centimetres.
+  return duration * 0.034 / 2;
+}
+
+
+// ---------------------------------------------------------------------
+// 10. DISTANCE-BASED STATE SELECTION
+// ---------------------------------------------------------------------
+
+void applyDistanceLogic() {
+
+  if (distance > 60) {
+
+    motorSpeed = 200;
+    txMsg = 'S';
+  }
+
+  else if (distance > 30) {
+
+    motorSpeed = 120;
+    txMsg = 'W';
+  }
+
+  else {
+
+    motorSpeed = 0;
+    txMsg = 'E';
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// 11. AI COMMAND OVERRIDE
+// ---------------------------------------------------------------------
+
+void applyAIOverride() {
+
+  if (aiCommand != 0) {
+
+    txMsg = aiCommand;
+
+    if (aiCommand == 'S') {
+      motorSpeed = 200;
+    }
+
+    if (aiCommand == 'W') {
+      motorSpeed = 120;
+    }
+
+    if (aiCommand == 'E') {
+      motorSpeed = 0;
+    }
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// 12. MANUAL BUTTON INPUTS
+// ---------------------------------------------------------------------
+
+void applyButtonInputs() {
+
+  if (digitalRead(BTN_LEFT) == LOW) {
+    txMsg = 'L';
+  }
+
+  if (digitalRead(BTN_RIGHT) == LOW) {
+    txMsg = 'R';
+  }
+
+  if (digitalRead(BTN_EMERGENCY) == LOW) {
+    txMsg = 'E';
+    motorSpeed = 0;
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// 13. MOTOR DRIVER CONTROL
+// ---------------------------------------------------------------------
+
+void controlMotors() {
+
+  // Both motor channels receive the selected PWM speed.
+  analogWrite(ENA, motorSpeed);
+  analogWrite(ENB, motorSpeed);
+}
+
+
+// ---------------------------------------------------------------------
+// 14. VLC CHARACTER TRANSMISSION
+// ---------------------------------------------------------------------
+
+void sendVLC(char data) {
+
+  // START BIT: laser ON for two bit periods.
+  digitalWrite(LASER_PIN, HIGH);
+  delay(BIT_DELAY * 2);
+
+  // DATA BITS: send eight bits, least-significant bit first.
+  for (int i = 0; i < 8; i++) {
+
+    digitalWrite(LASER_PIN, (data >> i) & 1);
+    delay(BIT_DELAY);
+  }
+
+  // STOP / IDLE: laser OFF for two bit periods.
+  digitalWrite(LASER_PIN, LOW);
+  delay(BIT_DELAY * 2);
+}
+
+
+// ---------------------------------------------------------------------
+// 15. TRANSMITTER LCD UPDATE
+// ---------------------------------------------------------------------
+
+void updateLCD(int dist, int speedVal, char state) {
+
+  // First row: distance and motor speed.
+  lcd.setCursor(0, 0);
+
+  lcd.print("D:");
+  lcd.print(dist);
+  lcd.print("cm ");
+
+  lcd.print("SPD:");
+  lcd.print(map(speedVal, 0, 255, 0, 100));
+  lcd.print("% ");
+
+  // Second row: selected message/state.
+  lcd.setCursor(0, 1);
+  lcd.print("STATE:");
+
+  if (state == 'S') {
+    lcd.print("SAFE     ");
+  }
+
+  else if (state == 'W') {
+    lcd.print("WARNING  ");
+  }
+
+  else if (state == 'L') {
+    lcd.print("LEFT     ");
+  }
+
+  else if (state == 'R') {
+    lcd.print("RIGHT    ");
+  }
+
+  else if (state == 'E') {
+    lcd.print("EMERGENCY");
+  }
+}
+
+
+// ---------------------------------------------------------------------
+// 16. SERIAL MONITOR INFORMATION
+// ---------------------------------------------------------------------
+
+void printDebugInformation() {
+
+  Serial.print("Distance: ");
+  Serial.print(distance);
+
+  Serial.print(" | Sent: ");
+  Serial.println(txMsg);
+}
