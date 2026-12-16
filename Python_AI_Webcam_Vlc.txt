@@ -26,12 +26,6 @@ Run
 
 Press Q to close the camera window.
 
-Note
-----
-The distance shown is an estimate. The focal length and object widths
-must be calibrated for the actual camera and test objects. This program
-is intended for a student prototype and is not a certified vehicle
-braking or collision-avoidance system.
 """
 
 import cv2
